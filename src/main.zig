@@ -172,13 +172,13 @@ fn colorFolders(io: Io, gpa: Allocator, root: Io.Dir, color_defs: []const ColorD
     });
     var fw_buf: [512]u8 = undefined;
     var fw = proj_file.writer(io, &fw_buf);
+    // just shove it at the end, godot reorders and
+    // formats the project file on save anyway
     try fw.seekTo(try proj_file.length(io));
 
     try fw.interface.writeAll(
-        \\
         \\[file_customization]
         \\folder_colors={
-        \\
     );
     for (color_defs) |def| {
         if (def.color == .none) {
