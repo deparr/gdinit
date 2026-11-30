@@ -2,7 +2,7 @@
 
 A tool to automatically setup my godot projects with a common structure.
 
-```bash
+```sh
 zig build
 
 ./zig-out/bin/gdinit
@@ -14,7 +14,7 @@ put a `config.zon` in `~/AppData/Local/gdinit` or `~/.config/gdinit` to control
 what gdinit creates.
 
 example:
-```zon
+```zig
 // config.zon
 .{
     .folders = .{
