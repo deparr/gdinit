@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const flags = @import("flags");
 const native_os = builtin.os.tag;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -46,7 +47,7 @@ fn expandHome(path: []const u8, arena: std.mem.Allocator, environ: *std.process.
     return std.fs.path.join(arena, &.{ home, path[1..] });
 }
 
-fn readConfig(init: std.process.Init, override_path: ?[]const u8) !Config {
+fn readConfig(init: std.process.Init, override_path: ?[]const u8, verbose: bool) !Config {
     const io = init.io;
     const gpa = init.gpa;
     var config_dir_path: []const u8 = blk: {
@@ -60,6 +61,7 @@ fn readConfig(init: std.process.Init, override_path: ?[]const u8) !Config {
 
     config_dir_path = try expandHome(config_dir_path, init.arena.allocator(), init.environ_map);
 
+    if (verbose) log.info("loading config from: {s}/", .{config_dir_path});
     const dir = try Io.Dir.cwd().openDir(io, config_dir_path, .{});
     defer dir.close(io);
     const config_bytes = try dir.readFileAllocOptions(
@@ -88,18 +90,22 @@ fn readConfig(init: std.process.Init, override_path: ?[]const u8) !Config {
     return config;
 }
 
-fn findMarker(io: Io, gpa: Allocator, marker: []const u8) !?Io.Dir {
+fn findMarker(io: Io, gpa: Allocator, marker: []const u8, verbose: bool) !?Io.Dir {
     const cwd_path = try std.process.currentPathAlloc(io, gpa);
     defer gpa.free(cwd_path);
     var curr_path: ?[]const u8 = cwd_path;
     while (curr_path) |path| : (curr_path = std.fs.path.dirname(path)) {
         const dir = try Io.Dir.openDirAbsolute(io, path, .{});
         _ = dir.statFile(io, marker, .{}) catch |err| switch (err) {
-            error.FileNotFound => continue,
+            error.FileNotFound => {
+                dir.close(io);
+                continue;
+            },
             else => return err,
         };
 
-        log.debug("found {s} at {s}, starting from {s}\n", .{ marker, path, cwd_path });
+        if (verbose)
+            log.info("found {s} at {s}, starting from {s}", .{ marker, path, cwd_path });
         return dir;
     }
 
@@ -167,9 +173,7 @@ fn colorFolders(io: Io, gpa: Allocator, root: Io.Dir, color_defs: []const ColorD
         }
     }
 
-    const proj_file = try root.openFile(io, "project.godot", .{
-        .mode = .write_only,
-    });
+    const proj_file = try root.openFile(io, "project.godot", .{ .mode = .write_only });
     var fw_buf: [512]u8 = undefined;
     var fw = proj_file.writer(io, &fw_buf);
     // just shove it at the end, godot reorders and
@@ -191,21 +195,55 @@ fn colorFolders(io: Io, gpa: Allocator, root: Io.Dir, color_defs: []const ColorD
     try fw.interface.flush();
 }
 
+const CliOptions = struct {
+    version: bool = false,
+    help: bool = false,
+    verbose: bool = builtin.mode == .debug,
+    config: ?[]const u8 = null,
+
+    const Parser = flags.Parser(CliOptions);
+
+    fn showUsage(io: Io, argv0: []const u8) !void {
+        var buf: [128]u8 = undefined;
+        var stdout = Io.File.stdout().writer(io, &buf);
+        try stdout.interface.print("Usage of {s}:\n", .{argv0});
+        try stdout.interface.writeAll(Parser.field_usage);
+        try stdout.interface.print("\n{t}-{s}\n", .{ builtin.mode, @import("build_info").git });
+        try stdout.interface.flush();
+    }
+};
+
+fn showVersion(io: Io) !void {
+    var buf: [128]u8 = undefined;
+    var stdout = Io.File.stdout().writer(io, &buf);
+    try stdout.interface.print("{t}-{s}\n", .{ builtin.mode, @import("build_info").git });
+    try stdout.interface.flush();
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    const res = try CliOptions.Parser.parse(arena, args, .{ .generate_help = false });
+    const cli_opts = res.flags;
 
-    const config_override_path = if (args.len > 1) args[1] else null;
-    const config = readConfig(init, config_override_path) catch |err| {
-        log.err("Unable to read config ({t})", .{err});
+    if (cli_opts.help) {
+        return CliOptions.showUsage(io, args[0]);
+    } else if (cli_opts.version) {
+        return showVersion(io);
+    }
+
+    const config = readConfig(init, cli_opts.config, cli_opts.verbose) catch |err| {
+        log.err("Unable to load config file ({t})", .{err});
         std.process.exit(1);
     };
 
-    const proj_dir = try findMarker(io, gpa, "project.godot") orelse {
+    const proj_dir = try findMarker(io, gpa, "project.godot", cli_opts.verbose) orelse {
         log.err("Unable to find project root", .{});
         std.process.exit(1);
     };
+    defer proj_dir.close(io);
 
     try makeDirectories(io, proj_dir, config.folders);
     colorFolders(io, gpa, proj_dir, config.colors) catch |err| switch (err) {

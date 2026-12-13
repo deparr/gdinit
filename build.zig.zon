@@ -4,4 +4,9 @@
     .minimum_zig_version = "0.17.1",
     .paths = .{""},
     .fingerprint = 0x2fb174a48c42e41a,
+    .dependencies = .{
+        .arg_parse = .{
+            .path = "../arg-parse/",
+        },
+    },
 }
