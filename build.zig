@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) void {
     if (optimize == .debug) {
         build_info.addOption([]const u8, "git", "????");
     } else {
-        b.dependOnDirectoryMetadata(b.path(".git"));
+        b.dependOnFileContents(b.path(".git/logs/HEAD"));
         const hash = runWithTrim(b, &.{ "git", "rev-parse", "--short", "HEAD" });
         const branch = runWithTrim(b, &.{ "git", "rev-parse", "--abbrev-ref", "HEAD" });
         const dirty = runWithTrim(b, &.{ "git", "status", "--porcelain" }).len > 0;
@@ -28,7 +28,6 @@ pub fn build(b: *std.Build) void {
         build_info.addOption([]const u8, "git", rev);
     }
     exe.root_module.addOptions("build_info", build_info);
-
 
     b.installArtifact(exe);
 }
